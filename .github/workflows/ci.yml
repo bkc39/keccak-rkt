@@ -52,4 +52,4 @@ jobs:
           --volume "$RUNNER_TEMP/racket.sh:/racket.sh:ro"
           --volume "$PWD:/checkout:ro"
           i386/debian:bookworm-slim
-          sh /checkout/.github/workflows/word-32.sh
+          sh /checkout/.github/word-32.sh
