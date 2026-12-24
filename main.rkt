@@ -1,189 +1,74 @@
 #lang racket/base
 
-(provide
- ;; racket interface
- keccak
- keccak256
+(require racket/contract/base
+         (only-in file/sha1 bytes->hex-string hex-string->bytes)
+         "private/sponge.rkt")
 
- bytes->hex-string
- hex-string->bytes
+(provide bytes->hex-string
+         hex-string->bytes
+         (contract-out
+          [keccak256 (-> (or/c string? bytes?) bytes?)]
+          [keccak (sponge/c (or/c string? bytes?))]
+          [Keccak (sponge/c bytes?)]
+          [FIPS202-SHAKE128 (-> bytes? exact-nonnegative-integer? bytes?)]
+          [FIPS202-SHAKE256 (-> bytes? exact-nonnegative-integer? bytes?)]
+          [FIPS202-SHA3-224 (-> bytes? bytes?)]
+          [FIPS202-SHA3-256 (-> bytes? bytes?)]
+          [FIPS202-SHA3-384 (-> bytes? bytes?)]
+          [FIPS202-SHA3-512 (-> bytes? bytes?)]))
 
- ;; foreign bindings
- Keccak
- FIPS202-SHAKE128
- FIPS202-SHAKE256
- FIPS202-SHA3-224
- FIPS202-SHA3-256
- FIPS202-SHA3-384
- FIPS202-SHA3-512)
+(define (multiple-of-8? n)
+  (zero? (remainder n 8)))
 
-(require
- ffi/unsafe
- ffi/unsafe/define
- ffi/unsafe/define/conventions
- openssl/sha1
- syntax/parse/define
- (for-syntax racket/base racket/syntax))
+(define (sponge/c message/c)
+  (->i ([rate (and/c (integer-in 8 1600) multiple-of-8?)]
+        [capacity (rate) (and/c exact-integer? (=/c (- 1600 rate)))]
+        [message message/c]
+        [suffix byte?]
+        [output-length exact-nonnegative-integer?])
+       [digest bytes?]))
 
-(module+ test
-  (require rackunit))
+(define keccak-suffix #x01)
+(define sha3-suffix #x06)
+(define shake-suffix #x1F)
 
-(define-ffi-definer define-XKCP-keccak
-  (ffi-lib "libkeccak_compact")
-  #:make-c-id convention:hyphen->underscore)
+(define (security->rate-in-bytes security)
+  (- 200 (quotient security 4)))
 
-(define-XKCP-keccak Keccak
-  (_fun _uint
-        _uint
-        [bs : _bytes]
-        [_uint64 = (bytes-length bs)]
-        _byte
-        [hashed : (_bytes o n)]
-        [n : _uint64]
-        -> _void
-        -> hashed))
+(define (message->bytes message)
+  (if (string? message)
+      (string->bytes/utf-8 message)
+      message))
 
-(module+ test
-  (check-equal?
-   (Keccak 1088
-           512
-           #""
-           #x06
-           32)
-   (hex-string->bytes
-    "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a")))
+(define (Keccak rate capacity message suffix output-length)
+  (sponge (quotient rate 8) suffix message output-length))
 
-(define (convert-to-bytes obj [who 'convert-to-bytes])
-  (cond
-    [(bytes? obj)
-     obj]
-    [(string? obj)
-     (string->bytes/utf-8 obj)]
-    [else
-     (error who "string or bytes expected. got: ~a" obj)]))
+(define (keccak rate capacity message suffix output-length)
+  (Keccak rate capacity (message->bytes message) suffix output-length))
 
-(define (keccak r c str-or-bytes sfx out-len)
-  (Keccak r c (convert-to-bytes str-or-bytes) sfx out-len))
+(define (keccak256 message)
+  (sponge (security->rate-in-bytes 256) keccak-suffix (message->bytes message) 32))
 
-(define (keccak256 str-or-bytes)
-  (Keccak 1088 512 (convert-to-bytes str-or-bytes) #x01 32))
+(define (shake security message output-length)
+  (sponge (security->rate-in-bytes security) shake-suffix message output-length))
 
-(define (solc-function-selector signature)
-  (bytes->hex-string
-   (subbytes
-    (keccak256 signature)
-    0
-    4)))
+(define (FIPS202-SHAKE128 message output-length)
+  (shake 128 message output-length))
 
-(module+ test
-  (check-equal?
-   (solc-function-selector "main()")
-   "dffeadd0")
-  (check-equal?
-   (solc-function-selector "run_example()")
-   "d142d10d")
-  (check-equal?
-   (solc-function-selector "increaseVotePower(uint256,uint256)")
-   "75e02cd9")
-  (check-equal?
-   (solc-function-selector "claimDomainFunds(address,uint256)")
-   "53b9f589"))
+(define (FIPS202-SHAKE256 message output-length)
+  (shake 256 message output-length))
 
-(define-XKCP-keccak FIPS202-SHAKE128
-  (_fun [bs : _bytes]
-        [_uint64 = (bytes-length bs)]
-        [hashed : (_bytes o n)]
-        [n : _uint64]
-        -> _void
-        -> hashed))
+(define (sha3 digest-bits message)
+  (sponge (security->rate-in-bytes digest-bits) sha3-suffix message (quotient digest-bits 8)))
 
-(module+ test
-  (check-pred bytes? (FIPS202-SHAKE128 #"" 32))
+(define (FIPS202-SHA3-224 message)
+  (sha3 224 message))
 
-  (check-equal?
-   (FIPS202-SHAKE128 #"" 32)
-   (Keccak 1344 256 #"" #x1F 32)))
+(define (FIPS202-SHA3-256 message)
+  (sha3 256 message))
 
+(define (FIPS202-SHA3-384 message)
+  (sha3 384 message))
 
-(define-XKCP-keccak FIPS202-SHAKE256
-  (_fun [bs : _bytes]
-        [_uint64 = (bytes-length bs)]
-        [hashed : (_bytes o n)]
-        [n : _uint64]
-        -> _void
-        -> hashed))
-
-(module+ test
-  (check-pred bytes? (FIPS202-SHAKE256 #"" 64))
-
-  (check-equal?
-   (FIPS202-SHAKE256 #"" 64)
-   (Keccak 1088 512 #"" #x1F 64)))
-
-(define-syntax-parser define-sha3/size
-  [(_ n:exact-positive-integer)
-   #:with name (format-id #'n "FIPS202-SHA3-~a" #'n)
-   #`(define-XKCP-keccak name
-       (_fun [bs : _bytes]
-             [_uint64 = (bytes-length bs)]
-             [hashed : (_bytes o #,(/ (syntax->datum #'n) 8))]
-             -> _void
-             -> hashed))])
-
-(define-sha3/size 224)
-(define-sha3/size 256)
-(define-sha3/size 384)
-(define-sha3/size 512)
-
-(module+ test
-  (check-pred bytes? (FIPS202-SHA3-224 #""))
-  (check-pred bytes? (FIPS202-SHA3-256 #""))
-  (check-pred bytes? (FIPS202-SHA3-384 #""))
-  (check-pred bytes? (FIPS202-SHA3-512 #""))
-
-  (check-equal?
-   (FIPS202-SHA3-224 #"")
-   (Keccak 1152 448 #"" #x06 28))
-
-  (check-equal?
-   (FIPS202-SHA3-256 #"")
-   (Keccak 1088 512 #"" #x06 32))
-
-  (check-equal?
-   (FIPS202-SHA3-384 #"")
-   (Keccak 832 768 #"" #x06 48))
-
-  (check-equal?
-   (FIPS202-SHA3-512 #"")
-   (Keccak 576 1024 #"" #x06 64)))
-
-(begin-for-syntax
-  (define-syntax-class wrapper-arg
-    #:attributes (decl-stx body-stx)
-    (pattern n:id
-             #:attr decl-stx #'n
-             #:attr body-stx #'n)
-    (pattern (n:id e:expr)
-             #:attr decl-stx #'(n e)
-             #:attr body-stx #'n)))
-
-(define-syntax-parse-rule
-  (define-string-wrapper
-    (wrapper-name:id args*:wrapper-arg ...) (~datum <=) ffi-name:id)
-  (define (wrapper-name str-or-bytes args*.decl-stx ...)
-    (ffi-name (convert-to-bytes str-or-bytes) args*.body-stx ...)))
-
-(define-string-wrapper (shake128 [n 32]) <= FIPS202-SHAKE128)
-
-(module+ test
-  (check-equal?
-   (shake128 #"apple" 32)
-   (FIPS202-SHAKE128 #"apple" 32))
-
-  (check-equal?
-   (shake128 #"apple")
-   (shake128 #"apple" 32))
-
-  (check-equal?
-   (shake128 "apple" 32)
-   (shake128 #"apple" 32)))
+(define (FIPS202-SHA3-512 message)
+  (sha3 512 message))
