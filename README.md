@@ -1,30 +1,40 @@
 keccak-rkt
 =========
 
-Racket bindings to [XKCP](https://github.com/XKCP/XKCP)
-implementation of the `keccak` family of hash functions. These hashes
-should match those used in [Solidity function
-selectors](https://docs.soliditylang.org/en/develop/abi-spec.html#function-selector).
+The [Keccak](https://keccak.team/keccak.html) hash functions, written in
+Racket: Ethereum's `keccak256`, the SHA-3 and SHAKE functions of [FIPS
+202](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf), and the sponge
+they are made from.
 
-__Note:__ These hashes **do not** match those produced by the Racket
-[crypto](https://docs.racket-lang.org/crypto/index.html) library's
-`sha3` digest.
-
-```racket
-> (require crypto crypto/libcrypto keccak)
-> (crypto-factories libcrypto-factory)
-> (subbytes (digest 'sha3-256 #"") 0 4)
-#"\247\377\306\370"
-> (subbytes (keccak256 #"") 0 4)
-#"\305\322F\1"
+```
+raco pkg install keccak
 ```
 
-Other low level bindings to the FIPS202 hash function are also exported
+`keccak256` is the hash of [Solidity function
+selectors](https://docs.soliditylang.org/en/latest/abi-spec.html#function-selector).
 
-* `Keccak`
-* `FIPS202-SHAKE128`
-* `FIPS202-SHAKE256`
-* `FIPS202-SHA3-224`
-* `FIPS202-SHA3-256`
-* `FIPS202-SHA3-384`
-* `FIPS202-SHA3-512`
+```racket
+> (require keccak)
+> (bytes->hex-string (subbytes (keccak256 "transfer(address,uint256)") 0 4))
+"a9059cbb"
+```
+
+__Note:__ Keccak-256 is **not** SHA3-256. The standard changed the padding of
+the message, so `keccak256` does not match the `sha3-256` digest of the Racket
+[crypto](https://docs.racket-lang.org/crypto/index.html) library.
+`FIPS202-SHA3-256` does.
+
+```racket
+> (bytes->hex-string (subbytes (keccak256 #"") 0 4))
+"c5d24601"
+> (bytes->hex-string (subbytes (FIPS202-SHA3-256 #"") 0 4))
+"a7ffc6f8"
+```
+
+The manual is at <https://docs.racket-lang.org/keccak/index.html>.
+
+## Tests
+
+```
+raco test -p keccak
+```

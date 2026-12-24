@@ -8,14 +8,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        racket-version: ["stable", "current"]
-        racket-variant: ["BC", "CS"]
         include:
+          # 8.8 is the oldest Racket that web3, which depends on keccak,
+          # supports.  Racket 9 has no BC installer.
+          - racket-version: "8.8"
+            racket-variant: CS
+          - racket-version: "8.8"
+            racket-variant: BC
+          - racket-version: stable
+            racket-variant: CS
           - racket-version: current
+            racket-variant: CS
             experimental: true
     steps:
-      - uses: actions/checkout@v3.1.0
-      - uses: Bogdanp/setup-racket@v1.9.1
+      - uses: actions/checkout@v7
+      - uses: Bogdanp/setup-racket@v1.15
         with:
           architecture: x64
           distribution: full
@@ -27,3 +34,22 @@ jobs:
         run: raco setup --check-pkg-deps --unused-pkg-deps keccak
       - name: Testing keccak
         run: raco test -x -p keccak
+  word-32:
+    # Where a word is 32 bits, 2^32 - 1 is no fixnum and keccak runs its
+    # checked round.  No other job does.
+    name: "Test on Racket 9.3 (CS, 32 bits)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Downloading Racket
+        run: >
+          curl --fail --location --silent --show-error
+          --output "$RUNNER_TEMP/racket.sh"
+          https://download.racket-lang.org/installers/9.3/racket-9.3-i386-linux-buster-cs.sh
+      - name: Testing keccak
+        run: >
+          docker run --rm --platform linux/386
+          --volume "$RUNNER_TEMP/racket.sh:/racket.sh:ro"
+          --volume "$PWD:/checkout:ro"
+          i386/debian:bookworm-slim
+          sh /checkout/.github/word-32.sh
